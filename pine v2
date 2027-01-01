@@ -1,0 +1,1263 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © mikemoore227
+
+//@version=6
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © faidyadam1
+indicator("Market Stoic Eval Indicator", shorttitle="MS Eval", overlay=true, scale=scale.right, max_labels_count=500, max_boxes_count=500, max_lines_count=100)
+const string GRP_DISP = "Displacement"
+const string GRP_VIS = "Visibility"
+const string GRP_COLOR = "Colours"
+const string GRP_SESS = "Trading Sessions"
+const string GRP_FV = "Fair Value Boxes"
+const string GRP_VWAP = "Daily 18:00 VWAP"
+const string GRP_TRADES = "Fair Value Trade Signals"
+const string GRP_EXEC = "Execution & Honest Win Rate (defaults = v41 results)"
+const string GRP_ALERT = "Trade Alerts (optional)"
+const string GRP_FILT = "Optional Filters (defaults = v40 behaviour)"
+const string GRP_STATS = "Win-Rate Stats"
+const string GRP_ACCTS = "Account Rotation Table"
+const string GRP_LOOK = "Look & Dashboard"
+const string GRP_LAB = "Settings Lab (6 configs run side by side)"
+const string GRP_GRID = "SL x TP Grid (win-rate map)"
+const string MODE_BOTH = "Both"
+const string MODE_CONT = "Continuation Only"
+const string MODE_MR = "Mean Reversion Only"
+const string F_BOS = "BOS"
+const string F_BOSD = "BOS + Displacement"
+const string F_DISP = "Displacement"
+const string REF_SAME = "Same as main"
+const string REF_FV = "FV"
+const string REF_VWAP = "VWAP"
+const string FLAT_CLOSE = "Last Session Bar Close (live-accurate)"
+const string FLAT_OPEN = "Next Bar Open (v41)"
+const string TH_MID = "Midnight"
+const string TH_CLASSIC = "Classic (v41)"
+const string DV_ALL = "All"
+const string DV_TRADE = "Trading (accounts + live card)"
+const string DV_RESEARCH = "Research (lab + breakdown + grid)"
+const string DV_MIN = "Minimal (live card only)"
+const string GM_WR = "Win %"
+const string GM_WRL = "Worst-case Win %"
+displacementPct = input.float(20.0, "Close Must Be Within % of Extreme", minval=0.0, maxval=100.0, step=1.0, group=GRP_DISP) / 100.0
+requireEngulfingDisplacement = input.bool(true, "Require Engulfing Candle", group=GRP_DISP)
+showBOSMarkers = input.bool(true, "Show BOS Markers", group=GRP_VIS)
+showBOSDispMarkers = input.bool(false, "Show BOS + Displacement Markers", group=GRP_VIS)
+highlightCandles = input.bool(false, "Highlight BOS + Displacement Candles", group=GRP_VIS)
+bullBOSColor = input.color(color.new(#089981, 20), "Bullish BOS", group=GRP_COLOR)
+bearBOSColor = input.color(color.new(#F23645, 20), "Bearish BOS", group=GRP_COLOR)
+bullColor = input.color(color.new(#22C55E, 0), "Bullish BOS + Displacement", group=GRP_COLOR)
+bearColor = input.color(color.new(#F23645, 0), "Bearish BOS + Displacement", group=GRP_COLOR)
+sessionTimezone = input.string("America/New_York", "Session Timezone", group=GRP_SESS)
+enableSession1 = input.bool(true, "Enable Session 1", inline="S1", group=GRP_SESS)
+session1 = input.session("0930-1100", "Session 1", inline="S1", group=GRP_SESS)
+enableSession2 = input.bool(true, "Enable Session 2", inline="S2", group=GRP_SESS)
+session2 = input.session("1400-1500", "Session 2", inline="S2", group=GRP_SESS)
+enableSession3 = input.bool(true, "Enable Session 3", inline="S3", group=GRP_SESS)
+session3 = input.session("1800-2100", "Session 3", inline="S3", group=GRP_SESS)
+enableSession4 = input.bool(false, "Enable Session 4", inline="S4", group=GRP_SESS)
+session4 = input.session("2100-2300", "Session 4", inline="S4", group=GRP_SESS)
+enableSession5 = input.bool(false, "Enable Session 5", inline="S5", group=GRP_SESS)
+session5 = input.session("0000-0200", "Session 5", inline="S5", group=GRP_SESS)
+showFairValueBoxes = input.bool(true, "Show Fair Value Boxes", group=GRP_FV)
+fvBullFillColor = input.color(#089981, "Bullish Fill Color", group=GRP_FV)
+fvBearFillColor = input.color(#F23645, "Bearish Fill Color", group=GRP_FV)
+fvFillTransparency = input.int(84, "Fill Transparency", minval=0, maxval=100, group=GRP_FV)
+fvBullBorderColor = input.color(#089981, "Bullish Border Color", group=GRP_FV)
+fvBearBorderColor = input.color(#F23645, "Bearish Border Color", group=GRP_FV)
+fvBorderTransparency = input.int(40, "Border Transparency", minval=0, maxval=100, group=GRP_FV)
+fvBorderWidth = input.int(1, "Border Width", minval=0, maxval=5, group=GRP_FV)
+fvFromOneMinute = input.bool(true, "On 2-5 min Charts: Box From the 1-Minute Candle", group=GRP_FV, tooltip="On: the box is the body of the last 1-minute candle before the session, the same box you get on the 1-minute chart. Off: the box is the body of the chart candle before the session (e.g. the 09:25 5-minute candle). Has no effect on the 1-minute chart.")
+showVWAP = input.bool(true, "Show VWAP", group=GRP_VWAP)
+vwapSource = input.source(hlc3, "VWAP Source", group=GRP_VWAP)
+vwapColor = input.color(color.aqua, "VWAP Color", group=GRP_VWAP)
+vwapTransparency = input.int(0, "VWAP Transparency", minval=0, maxval=100, group=GRP_VWAP)
+vwapWidth = input.int(1, "VWAP Line Width", minval=1, maxval=5, group=GRP_VWAP)
+vwapTimezone = input.string("America/New_York", "VWAP Timezone", group=GRP_VWAP)
+vwapResetHour = input.int(18, "Daily Reset Hour", minval=0, maxval=23, inline="VWAP_RESET", group=GRP_VWAP)
+vwapResetMinute = input.int(0, "Minute", minval=0, maxval=59, inline="VWAP_RESET", group=GRP_VWAP)
+showTradeSignals = input.bool(true, "Show Trade Signals", group=GRP_TRADES)
+tradeMode = input.string(MODE_BOTH, "Trade Mode", options=[MODE_BOTH, MODE_CONT, MODE_MR], group=GRP_TRADES, tooltip="Both = v40 behaviour. Continuation Only disables mean-reversion entries. Mean Reversion Only disables continuation and fakeout entries.")
+mrDuringContWindow = input.bool(false, "MR Only: Also Trade Inside Continuation Window", group=GRP_TRADES, tooltip="Only used in Mean Reversion Only mode. Off = MR still waits until the continuation window has passed, exactly like v40.")
+tradeTowardVWAP = input.bool(false, "Trade towards VWAP instead of FV", group=GRP_TRADES)
+entryFilter = input.string(F_BOS, "Entry Filter", options=[F_BOS, F_BOSD, F_DISP], group=GRP_TRADES)
+enableS1Continuation = input.bool(true, "Enable Session 1 Continuations", group=GRP_TRADES)
+s1ContinuationMinutes = input.int(15, "Session 1 Continuation Window (minutes)", minval=1, maxval=60, group=GRP_TRADES)
+enableS2Continuation = input.bool(true, "Enable Session 2 Continuations", group=GRP_TRADES)
+s2ContinuationMinutes = input.int(15, "Session 2 Continuation Window (minutes)", minval=1, maxval=60, group=GRP_TRADES)
+enableS3Continuation = input.bool(true, "Enable Session 3 Continuations", group=GRP_TRADES)
+s3ContinuationMinutes = input.int(15, "Session 3 Continuation Window (minutes)", minval=1, maxval=60, group=GRP_TRADES)
+enableS4Continuation = input.bool(true, "Enable Session 4 Continuations", group=GRP_TRADES)
+s4ContinuationMinutes = input.int(15, "Session 4 Continuation Window (minutes)", minval=1, maxval=60, group=GRP_TRADES)
+enableS5Continuation = input.bool(true, "Enable Session 5 Continuations", group=GRP_TRADES)
+s5ContinuationMinutes = input.int(15, "Session 5 Continuation Window (minutes)", minval=1, maxval=60, group=GRP_TRADES)
+enableLargeContinuation = input.bool(true, "Enable Large Continuation Trades", group=GRP_TRADES)
+enableLargeCandleTPSL = input.bool(true, "Enable Large Candle TP/SL (50/75)", group=GRP_TRADES)
+largeContinuationRange = input.float(30.0, "Large Continuation Entry Candle Range (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+largeContinuationStop = input.float(50.0, "Large Continuation / Fakeout SL (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+largeContinuationTarget = input.float(75.0, "Large Continuation / Fakeout TP (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+useMRDistanceFilter = input.bool(true, "Use Mean Reversion Distance Filter", group=GRP_TRADES)
+mrDistancePoints = input.float(20.0, "Minimum Distance From Trade Reference (points)", minval=0.0, step=0.25, group=GRP_TRADES)
+allowMRCrossEntries = input.bool(true, "Allow Mean Reversion Cross-Through Entries", group=GRP_TRADES)
+minCrossBodyOutsidePct = input.float(60.0, "Minimum Cross-Through Body Outside Trade Reference (%)", minval=0.0, maxval=100.0, step=5.0, group=GRP_TRADES) / 100.0
+s1StopPoints = input.float(25.0, "Session 1 Stop Loss (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+s1TargetPoints = input.float(38.0, "Session 1 Take Profit (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+s2StopPoints = input.float(25.0, "Session 2 Stop Loss (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+s2TargetPoints = input.float(38.0, "Session 2 Take Profit (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+s3StopPoints = input.float(25.0, "Session 3 Stop Loss (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+s3TargetPoints = input.float(38.0, "Session 3 Take Profit (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+s4StopPoints = input.float(25.0, "Session 4 Stop Loss (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+s4TargetPoints = input.float(38.0, "Session 4 Take Profit (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+s5StopPoints = input.float(25.0, "Session 5 Stop Loss (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+s5TargetPoints = input.float(38.0, "Session 5 Take Profit (points)", minval=0.25, step=0.25, group=GRP_TRADES)
+showTradeBoxes = input.bool(true, "Show Entry / SL / TP Boxes", group=GRP_TRADES)
+showExitLabels = input.bool(true, "Show TP / SL Result Labels", group=GRP_TRADES)
+tradeBoxTransp = input.int(86, "Trade Box Transparency", minval=0, maxval=100, group=GRP_TRADES)
+longTradeColor = input.color(#089981, "Long / Target Color", group=GRP_TRADES)
+shortTradeColor = input.color(#F23645, "Short / Stop Color", group=GRP_TRADES)
+longEntryLabelColor = input.color(#089981, "Long Entry Label Color", group=GRP_TRADES)
+shortEntryLabelColor = input.color(#F23645, "Short Entry Label Color", group=GRP_TRADES)
+confirmOnClose = input.bool(true, "Signals Only on Closed Candles", group=GRP_EXEC, tooltip="Live signals and labels appear only when the candle closes, exactly like the backtest. History is unchanged. Off = v41 behaviour, where a live signal can appear and then vanish before the candle closes.")
+tpTradeThrough = input.bool(false, "TP Needs Price 1 Tick Through", group=GRP_EXEC, tooltip="A take-profit limit that is only touched often doesn't fill, because other orders at that price are ahead of yours. On = a TP only counts as a win if price trades 1 tick past it. This is the most common reason a live win rate comes in below the chart's.")
+conservativeDualTouch = input.bool(false, "Same-Bar TP+SL Counts as Loss", group=GRP_EXEC, tooltip="When one candle touches both TP and SL, v40 guesses the order from candle colour. On = count it as a loss, so the win rate can't be overstated.")
+flattenTiming = input.string(FLAT_CLOSE, "Session-End Exit Timing", options=[FLAT_CLOSE, FLAT_OPEN], group=GRP_EXEC, tooltip="Only used when 'Close Open Trade When Session Ends' is on. Last Session Bar Close exits on the final candle's close, the moment you'd close it by hand. No new entries are taken on that final candle.")
+enableAlerts = input.bool(false, "Send Trade Alerts (optional)", group=GRP_ALERT, tooltip="Off by default: the Big Trade Panel is the main signal. If you want a sound/phone ping too: with the chart on your trading timeframe (1 to 5 min), create ONE alert on this indicator with Condition = 'Any alert() function call' and turn on app / popup / sound. Each entry alert says the side, which account to use and the exact SL and TP prices.")
+alertOnExits = input.bool(true, "Also Alert on TP / SL / Session Exit", group=GRP_ALERT, tooltip="TP and SL alerts confirm the result. Session-end alerts tell you to close the trade by hand.")
+acctNamesInput = input.string("", "Account Names (optional, comma list)", group=GRP_ALERT, tooltip="Your real prop account names in rotation order, e.g. Apex-1, Apex-2, Topstep-1. Shown next to A1, A2... on the trade panel and live card so you know exactly where to place each trade.")
+blockSameBarFakeout = input.bool(false, "Block Fakeout Entry on the Stop-Out Bar", group=GRP_FILT)
+flattenAtSessionEnd = input.bool(false, "Close Open Trade When Session Ends", group=GRP_FILT, tooltip="Timing is set under Execution. Counted as a win or loss by which side of entry it closes.")
+cooldownBars = input.int(0, "Cooldown After a Loss (bars, 0 = off)", minval=0, group=GRP_FILT, tooltip="Fakeout reversals are exempt.")
+maxLossesPerSession = input.int(0, "Max Losses Per Session (0 = off)", minval=0, group=GRP_FILT, tooltip="Fakeout reversals are exempt.")
+maxMRDistance = input.float(0.0, "Max MR Distance From Reference (pts, 0 = off)", minval=0.0, step=0.25, group=GRP_FILT, tooltip="Skips mean-reversion trades when price has run too far from FV/VWAP (fading a runaway move).")
+minEntryBody = input.float(0.0, "Min Entry Candle Body (pts, 0 = off)", minval=0.0, step=0.25, group=GRP_FILT)
+limitMRAttempts = input.bool(false, "Limit Mean-Reversion Attempts Per Session", group=GRP_FILT, tooltip="When on, each session allows only the number of mean-reversion trades set below (wins and losses both count). Once a session uses them all, it stops trading: no more entries of any kind until the next session. A trade that is already open still runs to its SL or TP.")
+mrCap1 = input.int(3, "Max MR  S1", minval=1, maxval=20, inline="MRCAP", group=GRP_FILT)
+mrCap2 = input.int(3, "S2", minval=1, maxval=20, inline="MRCAP", group=GRP_FILT)
+mrCap3 = input.int(3, "S3", minval=1, maxval=20, inline="MRCAP", group=GRP_FILT)
+mrCap4 = input.int(3, "S4", minval=1, maxval=20, inline="MRCAP", group=GRP_FILT)
+mrCap5 = input.int(3, "S5", minval=1, maxval=20, inline="MRCAP", group=GRP_FILT)
+var array<int> mrCaps = array.from(mrCap1, mrCap2, mrCap3, mrCap4, mrCap5)
+minTrust = input.int(50, "Trades Needed to Trust a Win Rate", minval=10, group=GRP_STATS, tooltip="Trade counts below this are greyed out. Small samples make a win rate look better or worse than it really is.")
+useOOS = input.bool(false, "Split Stats at a Date (out-of-sample)", group=GRP_STATS, tooltip="Adds OOS columns to the Lab: win rate on trades entered on/after the date. Pick settings using trades BEFORE the date, then check the win rate holds AFTER it.")
+oosStart = input.time(timestamp("15 Oct 2026 00:00 -0400"), "Out-of-Sample Starts", group=GRP_STATS)
+showBreakdownTable = input.bool(true, "Show Setup / Session Breakdown", group=GRP_STATS)
+breakdownPosInput = input.string("Bottom Right", "Breakdown Position", options=["Top Right", "Top Left", "Bottom Right", "Bottom Left", "Middle Right", "Middle Left", "Top Center", "Bottom Center"], group=GRP_STATS)
+showAccountTable = input.bool(true, "Show Account Rotation Table", group=GRP_ACCTS)
+accountCount = input.int(10, "Number of Accounts", minval=1, maxval=10, group=GRP_ACCTS)
+accountDisplayMode = input.string("Account Stats", "Account Display Mode", options=["Account Stats", "Blown/Passed Reset"], group=GRP_ACCTS, tooltip="Blown/Passed Reset: an account is blown after 2 losses in a row and passes when the pass rules below are met, then starts over.")
+winDollarAmount = input.float(2000, "Pass Rules: $ per Win", minval=100, step=100, group=GRP_ACCTS, tooltip="Only used by Blown/Passed Reset to decide when an account passes. Never displayed: the table shows wins still needed instead.")
+lossDollarAmount = input.float(1000, "Pass Rules: $ per Loss", minval=100, step=100, group=GRP_ACCTS)
+passedThreshold = input.float(3000, "Pass Rules: $ Needed to Pass", minval=500, step=500, group=GRP_ACCTS)
+accountTablePositionInput = input.string("Top Right", "Table Position", options=["Top Right", "Top Left", "Bottom Right", "Bottom Left", "Middle Right", "Middle Left", "Top Center", "Bottom Center"], group=GRP_ACCTS)
+accountTableSizeInput = input.string("Tiny", "Table Size (all tables)", options=["Tiny", "Small", "Normal", "Large", "Huge"], group=GRP_ACCTS)
+accountTableStyle = input.string("Compact", "Table Style", options=["Compact", "Full"], group=GRP_ACCTS, tooltip="Compact = three numbers only: win rate, average trades per session and best session. Hover a number for details. Full = the old table with every account row.")
+bestSessMinTrades = input.int(5, "Best Session: Min Trades", minval=1, group=GRP_ACCTS, tooltip="A session needs at least this many trades to be called the best, so 2 wins from 2 trades can't take the top spot.")
+themeInput = input.string(TH_MID, "Theme", options=[TH_MID, TH_CLASSIC], group=GRP_LOOK)
+dashView = input.string(DV_ALL, "Dashboard View", options=[DV_ALL, DV_TRADE, DV_RESEARCH, DV_MIN], group=GRP_LOOK, tooltip="Trading = what you need while executing. Research = Lab, breakdown and grid. Minimal = just the live trade card.")
+showLevelLines = input.bool(true, "Show Live Entry / SL / TP Lines", group=GRP_LOOK)
+showExecPanel = input.bool(true, "Show Big Trade Panel", group=GRP_LOOK, tooltip="Large panel to watch while you click on your prop platform: BUY / SELL NOW the moment a candle closes with a new trade, which account, and the bracket size to use.")
+execPanelPos = input.string("Top Center", "Trade Panel Position", options=["Top Right", "Top Left", "Bottom Right", "Bottom Left", "Middle Right", "Middle Left", "Top Center", "Bottom Center"], group=GRP_LOOK)
+execPanelSize = input.string("Large", "Trade Panel Size", options=["Small", "Normal", "Large", "Huge"], group=GRP_LOOK)
+highlightEntryBar = input.bool(true, "Highlight New-Trade Candle", group=GRP_LOOK, tooltip="Colours the background of the candle that produced a trade, so it catches your eye on the second screen.")
+showLab = input.bool(true, "Run Settings Lab", group=GRP_LAB, tooltip="Simulates 6 extra configurations on the same bars and compares their win rates. SL/TP 0 = use session values. All optional filters and execution settings apply to every lab config.")
+labPosInput = input.string("Bottom Left", "Lab Table Position", options=["Top Right", "Top Left", "Bottom Right", "Bottom Left", "Middle Right", "Middle Left", "Top Center", "Bottom Center"], group=GRP_LAB)
+lab1On = input.bool(true, "Lab 1", inline="L1a", group=GRP_LAB)
+lab1Mode = input.string(MODE_BOTH, "", options=[MODE_BOTH, MODE_CONT, MODE_MR], inline="L1a", group=GRP_LAB)
+lab1Filt = input.string(F_BOS, "", options=[F_BOS, F_BOSD, F_DISP], inline="L1a", group=GRP_LAB)
+lab1Ref = input.string(REF_SAME, "", options=[REF_SAME, REF_FV, REF_VWAP], inline="L1a", group=GRP_LAB)
+lab1Dist = input.float(20.0, "  Dist", minval=0.0, step=0.25, inline="L1b", group=GRP_LAB)
+lab1SL = input.float(0.0, "SL", minval=0.0, step=0.25, inline="L1b", group=GRP_LAB)
+lab1TP = input.float(0.0, "TP", minval=0.0, step=0.25, inline="L1b", group=GRP_LAB)
+lab2On = input.bool(true, "Lab 2", inline="L2a", group=GRP_LAB)
+lab2Mode = input.string(MODE_CONT, "", options=[MODE_BOTH, MODE_CONT, MODE_MR], inline="L2a", group=GRP_LAB)
+lab2Filt = input.string(F_BOS, "", options=[F_BOS, F_BOSD, F_DISP], inline="L2a", group=GRP_LAB)
+lab2Ref = input.string(REF_SAME, "", options=[REF_SAME, REF_FV, REF_VWAP], inline="L2a", group=GRP_LAB)
+lab2Dist = input.float(20.0, "  Dist", minval=0.0, step=0.25, inline="L2b", group=GRP_LAB)
+lab2SL = input.float(0.0, "SL", minval=0.0, step=0.25, inline="L2b", group=GRP_LAB)
+lab2TP = input.float(0.0, "TP", minval=0.0, step=0.25, inline="L2b", group=GRP_LAB)
+lab3On = input.bool(true, "Lab 3", inline="L3a", group=GRP_LAB)
+lab3Mode = input.string(MODE_MR, "", options=[MODE_BOTH, MODE_CONT, MODE_MR], inline="L3a", group=GRP_LAB)
+lab3Filt = input.string(F_BOS, "", options=[F_BOS, F_BOSD, F_DISP], inline="L3a", group=GRP_LAB)
+lab3Ref = input.string(REF_SAME, "", options=[REF_SAME, REF_FV, REF_VWAP], inline="L3a", group=GRP_LAB)
+lab3Dist = input.float(20.0, "  Dist", minval=0.0, step=0.25, inline="L3b", group=GRP_LAB)
+lab3SL = input.float(0.0, "SL", minval=0.0, step=0.25, inline="L3b", group=GRP_LAB)
+lab3TP = input.float(0.0, "TP", minval=0.0, step=0.25, inline="L3b", group=GRP_LAB)
+lab4On = input.bool(true, "Lab 4", inline="L4a", group=GRP_LAB)
+lab4Mode = input.string(MODE_BOTH, "", options=[MODE_BOTH, MODE_CONT, MODE_MR], inline="L4a", group=GRP_LAB)
+lab4Filt = input.string(F_BOSD, "", options=[F_BOS, F_BOSD, F_DISP], inline="L4a", group=GRP_LAB)
+lab4Ref = input.string(REF_SAME, "", options=[REF_SAME, REF_FV, REF_VWAP], inline="L4a", group=GRP_LAB)
+lab4Dist = input.float(20.0, "  Dist", minval=0.0, step=0.25, inline="L4b", group=GRP_LAB)
+lab4SL = input.float(0.0, "SL", minval=0.0, step=0.25, inline="L4b", group=GRP_LAB)
+lab4TP = input.float(0.0, "TP", minval=0.0, step=0.25, inline="L4b", group=GRP_LAB)
+lab5On = input.bool(true, "Lab 5", inline="L5a", group=GRP_LAB)
+lab5Mode = input.string(MODE_BOTH, "", options=[MODE_BOTH, MODE_CONT, MODE_MR], inline="L5a", group=GRP_LAB)
+lab5Filt = input.string(F_BOS, "", options=[F_BOS, F_BOSD, F_DISP], inline="L5a", group=GRP_LAB)
+lab5Ref = input.string(REF_SAME, "", options=[REF_SAME, REF_FV, REF_VWAP], inline="L5a", group=GRP_LAB)
+lab5Dist = input.float(15.0, "  Dist", minval=0.0, step=0.25, inline="L5b", group=GRP_LAB)
+lab5SL = input.float(0.0, "SL", minval=0.0, step=0.25, inline="L5b", group=GRP_LAB)
+lab5TP = input.float(0.0, "TP", minval=0.0, step=0.25, inline="L5b", group=GRP_LAB)
+lab6On = input.bool(true, "Lab 6", inline="L6a", group=GRP_LAB)
+lab6Mode = input.string(MODE_BOTH, "", options=[MODE_BOTH, MODE_CONT, MODE_MR], inline="L6a", group=GRP_LAB)
+lab6Filt = input.string(F_BOS, "", options=[F_BOS, F_BOSD, F_DISP], inline="L6a", group=GRP_LAB)
+lab6Ref = input.string(REF_SAME, "", options=[REF_SAME, REF_FV, REF_VWAP], inline="L6a", group=GRP_LAB)
+lab6Dist = input.float(30.0, "  Dist", minval=0.0, step=0.25, inline="L6b", group=GRP_LAB)
+lab6SL = input.float(0.0, "SL", minval=0.0, step=0.25, inline="L6b", group=GRP_LAB)
+lab6TP = input.float(0.0, "TP", minval=0.0, step=0.25, inline="L6b", group=GRP_LAB)
+showGrid = input.bool(false, "Run SL x TP Grid (main config)", group=GRP_GRID, tooltip="Tests every stop/target pair below on the same bars (up to 25 extra simulations, so the chart loads slower). Large-candle and fakeout trades keep their own 50/75.")
+gridSLText = input.string("15,20,25,30,35", "Stops to Test (pts, max 5)", group=GRP_GRID)
+gridTPText = input.string("20,30,38,50,60", "Targets to Test (pts, max 5)", group=GRP_GRID)
+gridMetric = input.string(GM_WR, "Colour Cells By", options=[GM_WR, GM_WRL], group=GRP_GRID)
+gridPosInput = input.string("Middle Left", "Grid Position", options=["Top Right", "Top Left", "Bottom Right", "Bottom Left", "Middle Right", "Middle Left", "Top Center", "Bottom Center"], group=GRP_GRID)
+bool isTradeTF = timeframe.isminutes and timeframe.multiplier >= 1 and timeframe.multiplier <= 5
+bool isMid = themeInput == TH_MID
+color cTitle = isMid ? #0B1220 : color.new(color.gray, 65)
+color cHdr = isMid ? #1E293B : color.new(color.gray, 55)
+color cSub = isMid ? #111A2C : color.new(color.gray, 78)
+color cRowA = isMid ? color.new(#0F172A, 8) : color.new(color.black, 60)
+color cRowB = isMid ? color.new(#162033, 8) : color.new(color.black, 60)
+color cText = isMid ? #E2E8F0 : color.white
+color cMuted = isMid ? #8B9BB4 : color.silver
+color cAccent = isMid ? #38BDF8 : color.white
+color cGrid = isMid ? #24324A : color.new(color.gray, 70)
+color cHi = isMid ? color.new(#38BDF8, 78) : color.new(color.yellow, 80)
+color cPos = longTradeColor
+color cNeg = shortTradeColor
+bool showAcctCard = showAccountTable and dashView != DV_RESEARCH
+bool showAcctRows = showAccountTable and (dashView == DV_ALL or dashView == DV_TRADE)
+bool showBreakT = showBreakdownTable and (dashView == DV_ALL or dashView == DV_RESEARCH)
+bool showLabT = showLab and (dashView == DV_ALL or dashView == DV_RESEARCH)
+bool showGridT = showGrid and (dashView == DV_ALL or dashView == DV_RESEARCH)
+bool showExecT = showExecPanel and dashView != DV_RESEARCH
+f_pos(string p) =>
+    p == "Top Left" ? position.top_left : p == "Bottom Right" ? position.bottom_right : p == "Bottom Left" ? position.bottom_left : p == "Middle Right" ? position.middle_right : p == "Middle Left" ? position.middle_left : p == "Top Center" ? position.top_center : p == "Bottom Center" ? position.bottom_center : position.top_right
+f_size(string s) =>
+    s == "Small" ? size.small : s == "Normal" ? size.normal : s == "Large" ? size.large : s == "Huge" ? size.huge : size.tiny
+tblSize = f_size(accountTableSizeInput)
+f_perSess(int trades, int sessions) =>
+    sessions > 0 ? str.tostring(trades * 1.0 / sessions, "0.0") : "-"
+f_pct(int w, int n) =>
+    n > 0 ? str.tostring(w * 100.0 / n, "0.0") + "%" : "-"
+f_wilsonLow(int w, int n) =>
+    float res = 0.0
+    if n > 0
+        float z = 1.96
+        float z2 = z * z
+        float p = w * 1.0 / n
+        res := (p + z2 / (2 * n) - z * math.sqrt((p * (1 - p) + z2 / (4 * n)) / n)) / (1 + z2 / n)
+    res
+f_heat(float v, float lo, float hi) =>
+    float mid = (lo + hi) / 2.0
+    v < mid ? color.from_gradient(v, lo, mid, cNeg, cHdr) : color.from_gradient(v, mid, hi, cHdr, cPos)
+f_endMin(string sess) =>
+    float hh = str.tonumber(str.substring(sess, 5, 7))
+    float mm = str.tonumber(str.substring(sess, 7, 9))
+    na(hh) or na(mm) ? -1 : int(hh) * 60 + int(mm)
+f_parseList(string s) =>
+    array<float> out = array.new_float()
+    array<string> parts = str.split(s, ",")
+    for p in parts
+        float v = str.tonumber(str.trim(p))
+        if not na(v) and v > 0 and array.size(out) < 5
+            array.push(out, v)
+    out
+f_strip(array<int> a) =>
+    string s = ""
+    int w = 0
+    int n = array.size(a)
+    if n > 0
+        for i = 0 to n - 1
+            bool win = array.get(a, i) == 1
+            s += win ? "✓" : "✗"
+            w += win ? 1 : 0
+    [s, w, n]
+var array<string> acctNames = str.split(acctNamesInput, ",")
+f_acct(int n) =>
+    string res = "A" + str.tostring(n)
+    if n >= 1 and n <= array.size(acctNames)
+        string v = str.trim(array.get(acctNames, n - 1))
+        if v != ""
+            res := res + " (" + v + ")"
+    res
+int vMin = hour(time, vwapTimezone) * 60 + minute(time, vwapTimezone)
+int vRm = vwapResetHour * 60 + vwapResetMinute
+int vShift = (vMin - vRm + 1440) % 1440
+bool vwapReset = bar_index > 0 and (vShift < vShift[1] or (time - time[1]) >= 86400000)
+float marketOpenVWAP = ta.vwap(vwapSource, vwapReset)
+plot(showVWAP ? marketOpenVWAP : na, title="Daily 18:00 VWAP", color=color.new(vwapColor, vwapTransparency), linewidth=vwapWidth)
+var int todayT = 0
+var int todayW = 0
+var int dayStartTime = time
+if vwapReset
+    todayT := 0
+    todayW := 0
+    dayStartTime := time
+var array<int> resTime = array.new_int()
+var array<bool> resWin = array.new_bool()
+var int firstTime = time
+float daysLoaded = (time - firstTime) / 86400000.0
+var int tradingDaysLoaded = 1
+if vwapReset
+    tradingDaysLoaded += 1
+f_span(int ms) =>
+    int totalMin = int(ms / 60000)
+    int d = int(totalMin / 1440)
+    int h = int((totalMin % 1440) / 60)
+    int m = totalMin % 60
+    d > 0 ? str.tostring(d) + "D " + str.tostring(h) + "H" : str.tostring(h) + "H " + str.tostring(m) + "M"
+float bullDistance = high - open
+float bearDistance = open - low
+bool bullEngulfBreak = close[1] < open[1] and close > open and close > high[1]
+bool bearEngulfBreak = close[1] > open[1] and close < open and close < low[1]
+bool bullExtremeCloseOK = close > open and bullDistance > 0 and (high - close) <= bullDistance * displacementPct
+bool bearExtremeCloseOK = close < open and bearDistance > 0 and (close - low) <= bearDistance * displacementPct
+bool bullDisplacement = bullExtremeCloseOK and (not requireEngulfingDisplacement or bullEngulfBreak)
+bool bearDisplacement = bearExtremeCloseOK and (not requireEngulfingDisplacement or bearEngulfBreak)
+var float[] shLevels = array.new_float()
+var int[] shBarStart = array.new_int()
+var float[] slLevels = array.new_float()
+var int[] slBarStart = array.new_int()
+bool swingHigh = high[1] > high[2] and high[1] > high
+bool swingLow = low[1] < low[2] and low[1] < low
+if swingHigh
+    array.push(shLevels, high[1])
+    array.push(shBarStart, bar_index - 1)
+if swingLow
+    array.push(slLevels, low[1])
+    array.push(slBarStart, bar_index - 1)
+int barsPerHour = math.max(1, math.round(3600 / timeframe.in_seconds()))
+bool bullBOS = false
+bool bearBOS = false
+int j = array.size(shLevels) - 1
+while j >= 0
+    float lvl = array.get(shLevels, j)
+    bool expired = (bar_index - array.get(shBarStart, j)) >= barsPerHour
+    if close > lvl
+        bullBOS := true
+        array.remove(shLevels, j)
+        array.remove(shBarStart, j)
+    else if high > lvl or expired
+        array.remove(shLevels, j)
+        array.remove(shBarStart, j)
+    j -= 1
+j := array.size(slLevels) - 1
+while j >= 0
+    float lvl = array.get(slLevels, j)
+    bool expired = (bar_index - array.get(slBarStart, j)) >= barsPerHour
+    if close < lvl
+        bearBOS := true
+        array.remove(slLevels, j)
+        array.remove(slBarStart, j)
+    else if low < lvl or expired
+        array.remove(slLevels, j)
+        array.remove(slBarStart, j)
+    j -= 1
+bool bullBOSDisplacement = bullBOS and bullDisplacement
+bool bearBOSDisplacement = bearBOS and bearDisplacement
+plotshape(showBOSMarkers and bullBOS, title="Bullish BOS", style=shape.labelup, location=location.belowbar, color=bullBOSColor, text="BOS", textcolor=color.white, size=size.tiny, display=display.all - display.status_line)
+plotshape(showBOSMarkers and bearBOS, title="Bearish BOS", style=shape.labeldown, location=location.abovebar, color=bearBOSColor, text="BOS", textcolor=color.white, size=size.tiny, display=display.all - display.status_line)
+plotshape(showBOSDispMarkers and bullBOSDisplacement, title="Bullish BOS + Displacement", style=shape.labelup, location=location.belowbar, color=bullColor, text="BOS+D", textcolor=color.black, size=size.tiny, display=display.all - display.status_line)
+plotshape(showBOSDispMarkers and bearBOSDisplacement, title="Bearish BOS + Displacement", style=shape.labeldown, location=location.abovebar, color=bearColor, text="BOS+D", textcolor=color.white, size=size.tiny, display=display.all - display.status_line)
+barcolor(highlightCandles ? (bullBOSDisplacement ? bullColor : bearBOSDisplacement ? bearColor : na) : na)
+f_session(bool enabled, string sess) =>
+    bool inS = not na(time(timeframe.period, sess, sessionTimezone))
+    bool act = enabled and isTradeTF and inS
+    bool st = act and not inS[1]
+    int since = ta.barssince(st)
+    [act, st, since]
+[act1, st1, since1] = f_session(enableSession1, session1)
+[act2, st2, since2] = f_session(enableSession2, session2)
+[act3, st3, since3] = f_session(enableSession3, session3)
+[act4, st4, since4] = f_session(enableSession4, session4)
+[act5, st5, since5] = f_session(enableSession5, session5)
+array<bool> sActive = array.from(act1, act2, act3, act4, act5)
+array<bool> sStart = array.from(st1, st2, st3, st4, st5)
+array<int> sSince = array.from(since1, since2, since3, since4, since5)
+array<bool> sContOn = array.from(enableS1Continuation, enableS2Continuation, enableS3Continuation, enableS4Continuation, enableS5Continuation)
+array<int> sContMin = array.from(s1ContinuationMinutes, s2ContinuationMinutes, s3ContinuationMinutes, s4ContinuationMinutes, s5ContinuationMinutes)
+array<float> sStop = array.from(s1StopPoints, s2StopPoints, s3StopPoints, s4StopPoints, s5StopPoints)
+array<float> sTarget = array.from(s1TargetPoints, s2TargetPoints, s3TargetPoints, s4TargetPoints, s5TargetPoints)
+var array<string> sName = array.from("S1 " + session1, "S2 " + session2, "S3 " + session3, "S4 " + session4, "S5 " + session5)
+var array<int> sEndMin = array.from(f_endMin(session1), f_endMin(session2), f_endMin(session3), f_endMin(session4), f_endMin(session5))
+var array<float> fvTop = array.new_float(5, na)
+var array<float> fvBot = array.new_float(5, na)
+var array<box> fvBox = array.new_box(5, na)
+string fvTF = timeframe.isminutes and timeframe.multiplier > 1 ? "1" : timeframe.period
+array<float> o1m = request.security_lower_tf(syminfo.tickerid, fvTF, open)
+array<float> c1m = request.security_lower_tf(syminfo.tickerid, fvTF, close)
+bool useFV1m = fvFromOneMinute and timeframe.multiplier > 1 and array.size(o1m) > 0 and array.size(c1m) > 0
+float fvSrcO = useFV1m ? array.last(o1m) : open
+float fvSrcC = useFV1m ? array.last(c1m) : close
+float prevBodyTop = math.max(fvSrcO[1], fvSrcC[1])
+float prevBodyBot = math.min(fvSrcO[1], fvSrcC[1])
+bool prevBull = fvSrcC[1] >= fvSrcO[1]
+for k = 0 to 4
+    if array.get(sStart, k) and bar_index > 0
+        array.set(fvTop, k, prevBodyTop)
+        array.set(fvBot, k, prevBodyBot)
+        if showFairValueBoxes
+            color fill = color.new(prevBull ? fvBullFillColor : fvBearFillColor, fvFillTransparency)
+            color border = color.new(prevBull ? fvBullBorderColor : fvBearBorderColor, fvBorderTransparency)
+            array.set(fvBox, k, box.new(left=bar_index - 1, top=prevBodyTop, right=bar_index, bottom=prevBodyBot, xloc=xloc.bar_index, bgcolor=fill, border_color=border, border_width=fvBorderWidth))
+    if showFairValueBoxes and array.get(sActive, k) and not na(array.get(fvBox, k))
+        box.set_right(array.get(fvBox, k), bar_index)
+int activeIdx = -1
+bool anySessionStart = false
+bool anyContPhase = false
+for k = 0 to 4
+    if activeIdx == -1 and array.get(sActive, k)
+        activeIdx := k
+    if array.get(sStart, k)
+        anySessionStart := true
+    int sc = array.get(sSince, k)
+    if array.get(sActive, k) and array.get(sContOn, k) and not na(sc) and sc >= 0 and sc * timeframe.multiplier < array.get(sContMin, k)
+        anyContPhase := true
+bool anyActive = activeIdx >= 0
+var int sessCount = 0
+var array<int> sessStartCount = array.new_int(5, 0)
+if anySessionStart
+    sessCount += 1
+for k = 0 to 4
+    if array.get(sStart, k)
+        array.set(sessStartCount, k, array.get(sessStartCount, k) + 1)
+bool sessionJustEnded = not anyActive and anyActive[1]
+int curMin = hour(time, sessionTimezone) * 60 + minute(time, sessionTimezone)
+int nextMin = (curMin + timeframe.multiplier) % 1440
+bool sessionEndingNow = false
+if anyActive
+    bool allEnd = true
+    for k = 0 to 4
+        if array.get(sActive, k) and array.get(sEndMin, k) != nextMin
+            allEnd := false
+    sessionEndingNow := allEnd
+bool lastBarBlock = flattenAtSessionEnd and flattenTiming == FLAT_CLOSE and sessionEndingNow
+float activeFVTop = na
+float activeFVBottom = na
+float activeStopPoints = na
+float activeTargetPoints = na
+if anyActive
+    activeFVTop := array.get(fvTop, activeIdx)
+    activeFVBottom := array.get(fvBot, activeIdx)
+    activeStopPoints := array.get(sStop, activeIdx)
+    activeTargetPoints := array.get(sTarget, activeIdx)
+bool hasActiveFV = not na(activeFVTop) and not na(activeFVBottom)
+var int[] accountTrades = array.new_int(10, 0)
+var int[] accountWins = array.new_int(10, 0)
+var int[] accountLosses = array.new_int(10, 0)
+var float[] accountDollarPL = array.new_float(10, 0.0)
+var string[] accountWLOrder = array.new_string(10, "")
+var int[] accountBlown = array.new_int(10, 0)
+var int[] accountPassed = array.new_int(10, 0)
+var int nextAccount = 1
+var array<string> SETUP_NAMES = array.from("Cont #1", "Cont #2", "Fakeout", "Mean Rev")
+var array<string> SETUP_TAGS = array.from("C1", "C2", "FO", "MR")
+type Config
+    string mode
+    string filter
+    bool useVWAP
+    float mrDist
+    float slOverride
+    float tpOverride
+type Engine
+    int contTaken = 0
+    bool contLocked = false
+    bool fakeoutPending = false
+    int fakeoutDir = 0
+    float fakeoutSL = na
+    int sessLosses = 0
+    int mrTaken = 0
+    int lastLossBar = na
+    bool active = false
+    int dir = 0
+    int lastDir = 0
+    bool isCont = false
+    int contAttempt = 0
+    bool largeRules = false
+    int setup = -1
+    int sess = -1
+    int entryBar = na
+    int entryTime = na
+    float entry = na
+    float sl = na
+    float tp = na
+    float stopPts = na
+    float targetPts = na
+    float lastRisk = na
+    float lastReward = na
+    int acct = 0
+    box riskBox = na
+    box rewardBox = na
+    label entryLbl = na
+    line enLn = na
+    line slLn = na
+    line tpLn = na
+    label slLb = na
+    label tpLb = na
+    int trades = 0
+    int wins = 0
+    int losses = 0
+    int curWinStreak = 0
+    int curLossStreak = 0
+    int maxLossStreak = 0
+    int oosTrades = 0
+    int oosWins = 0
+    array<int> setupTrades
+    array<int> setupWins
+    array<int> sessTrades
+    array<int> sessWins
+f_newEngine() =>
+    Engine.new(setupTrades=array.new_int(4, 0), setupWins=array.new_int(4, 0), sessTrades=array.new_int(5, 0), sessWins=array.new_int(5, 0))
+f_mrCapHit(Engine e) =>
+    limitMRAttempts and activeIdx >= 0 and e.mrTaken >= array.get(mrCaps, activeIdx)
+f_mrTxt(Engine e) =>
+    string t = ""
+    if limitMRAttempts and activeIdx >= 0
+        int cap = array.get(mrCaps, activeIdx)
+        t := f_mrCapHit(e) ? "  ·  MR " + str.tostring(cap) + "/" + str.tostring(cap) + " used: session done" : "  ·  MR " + str.tostring(e.mrTaken) + "/" + str.tostring(cap) + " used"
+    t
+f_tradeTip(Engine e, int acctNo) =>
+    string sideTxt = e.dir == 1 ? "LONG" : "SHORT"
+    string sessTxt = "-"
+    if e.sess >= 0
+        sessTxt := array.get(sName, e.sess)
+    sideTxt + " · " + array.get(SETUP_NAMES, e.setup) + "\nAccount " + f_acct(acctNo) + "\nEntry " + str.tostring(e.entry, format.mintick) + "\nSL " + str.tostring(e.sl, format.mintick) + " (" + str.tostring(e.stopPts, "0.##") + " pts)\nTP " + str.tostring(e.tp, format.mintick) + " (" + str.tostring(e.targetPts, "0.##") + " pts)\n" + sessTxt
+method recordExit(Engine e, bool isWin) =>
+    e.trades := e.trades + 1
+    if isWin
+        e.wins := e.wins + 1
+        e.curWinStreak := e.curWinStreak + 1
+        e.curLossStreak := 0
+    else
+        e.losses := e.losses + 1
+        e.curWinStreak := 0
+        e.curLossStreak := e.curLossStreak + 1
+        e.maxLossStreak := math.max(e.maxLossStreak, e.curLossStreak)
+    if useOOS and not na(e.entryTime) and e.entryTime >= oosStart
+        e.oosTrades := e.oosTrades + 1
+        if isWin
+            e.oosWins := e.oosWins + 1
+    if e.setup >= 0
+        array.set(e.setupTrades, e.setup, array.get(e.setupTrades, e.setup) + 1)
+        if isWin
+            array.set(e.setupWins, e.setup, array.get(e.setupWins, e.setup) + 1)
+    if e.sess >= 0
+        array.set(e.sessTrades, e.sess, array.get(e.sessTrades, e.sess) + 1)
+        if isWin
+            array.set(e.sessWins, e.sess, array.get(e.sessWins, e.sess) + 1)
+    isWin
+method clearLevels(Engine e) =>
+    if not na(e.enLn)
+        line.delete(e.enLn)
+    if not na(e.slLn)
+        line.delete(e.slLn)
+    if not na(e.tpLn)
+        line.delete(e.tpLn)
+    if not na(e.slLb)
+        label.delete(e.slLb)
+    if not na(e.tpLb)
+        label.delete(e.tpLb)
+    e.enLn := na
+    e.slLn := na
+    e.tpLn := na
+    e.slLb := na
+    e.tpLb := na
+    true
+method openTrade(Engine e, int d, bool isC, int attempt, bool large, int setupId, float stopPts, float targetPts, bool draw) =>
+    e.active := true
+    e.dir := d
+    e.isCont := isC
+    e.contAttempt := attempt
+    e.largeRules := large
+    e.setup := setupId
+    e.sess := activeIdx
+    e.entryBar := bar_index
+    e.entryTime := time
+    e.stopPts := stopPts
+    e.targetPts := targetPts
+    e.entry := close
+    e.sl := d == 1 ? close - stopPts : close + stopPts
+    e.tp := d == 1 ? close + targetPts : close - targetPts
+    if draw
+        string tag = (d == 1 ? "L·" : "S·") + array.get(SETUP_TAGS, setupId)
+        string tip = f_tradeTip(e, nextAccount)
+        if d == 1
+            e.entryLbl := label.new(bar_index, low, tag, xloc=xloc.bar_index, yloc=yloc.belowbar, style=label.style_label_up, color=longEntryLabelColor, textcolor=color.white, size=size.tiny, tooltip=tip)
+        else
+            e.entryLbl := label.new(bar_index, high, tag, xloc=xloc.bar_index, yloc=yloc.abovebar, style=label.style_label_down, color=shortEntryLabelColor, textcolor=color.white, size=size.tiny, tooltip=tip)
+        if showTradeBoxes
+            e.riskBox := box.new(left=bar_index, top=d == 1 ? e.entry : e.sl, right=bar_index + 1, bottom=d == 1 ? e.sl : e.entry, xloc=xloc.bar_index, bgcolor=color.new(shortTradeColor, tradeBoxTransp), border_color=color.new(shortTradeColor, 35), border_width=1)
+            e.rewardBox := box.new(left=bar_index, top=d == 1 ? e.tp : e.entry, right=bar_index + 1, bottom=d == 1 ? e.entry : e.tp, xloc=xloc.bar_index, bgcolor=color.new(longTradeColor, tradeBoxTransp), border_color=color.new(longTradeColor, 35), border_width=1)
+        if showLevelLines
+            int x2 = bar_index + 8
+            e.enLn := line.new(bar_index, e.entry, x2, e.entry, xloc=xloc.bar_index, color=color.new(cMuted, 20), style=line.style_dotted, width=1)
+            e.slLn := line.new(bar_index, e.sl, x2, e.sl, xloc=xloc.bar_index, color=shortTradeColor, style=line.style_dashed, width=1)
+            e.tpLn := line.new(bar_index, e.tp, x2, e.tp, xloc=xloc.bar_index, color=longTradeColor, style=line.style_dashed, width=1)
+            e.slLb := label.new(x2, e.sl, "SL " + str.tostring(e.sl, format.mintick), xloc=xloc.bar_index, yloc=yloc.price, style=label.style_label_left, color=color.new(shortTradeColor, 10), textcolor=color.white, size=size.tiny)
+            e.tpLb := label.new(x2, e.tp, "TP " + str.tostring(e.tp, format.mintick), xloc=xloc.bar_index, yloc=yloc.price, style=label.style_label_left, color=color.new(longTradeColor, 10), textcolor=color.white, size=size.tiny)
+    d
+method step(Engine e, Config c, bool gate, bool draw) =>
+    if anySessionStart
+        e.contTaken := 0
+        e.contLocked := false
+        e.fakeoutPending := false
+        e.fakeoutDir := 0
+        e.fakeoutSL := na
+        e.sessLosses := 0
+        e.mrTaken := 0
+    if e.fakeoutPending and not anyContPhase
+        e.fakeoutPending := false
+        e.fakeoutDir := 0
+        e.fakeoutSL := na
+    bool allowCont = c.mode != MODE_MR
+    bool allowMR = c.mode != MODE_CONT
+    bool mrPhase = anyActive and (not anyContPhase or (c.mode == MODE_MR and mrDuringContWindow))
+    float rTop = c.useVWAP ? marketOpenVWAP : activeFVTop
+    float rBot = c.useVWAP ? marketOpenVWAP : activeFVBottom
+    bool hasRef = c.useVWAP ? not na(marketOpenVWAP) : hasActiveFV
+    bool bullTrig = c.filter == F_BOS ? bullBOS : c.filter == F_DISP ? bullDisplacement : bullBOSDisplacement
+    bool bearTrig = c.filter == F_BOS ? bearBOS : c.filter == F_DISP ? bearDisplacement : bearBOSDisplacement
+    float dBelowClose = hasRef and close < rBot ? rBot - close : 0.0
+    float dAboveClose = hasRef and close > rTop ? close - rTop : 0.0
+    float dBelowOpen = hasRef and open < rBot ? rBot - open : 0.0
+    float dAboveOpen = hasRef and open > rTop ? open - rTop : 0.0
+    bool contAvail = e.contTaken < 2 and not e.contLocked
+    bool rawContL = gate and allowCont and hasRef and anyContPhase and contAvail and close > rTop and bullTrig
+    bool rawContS = gate and allowCont and hasRef and anyContPhase and contAvail and close < rBot and bearTrig
+    float bullBody = close > open ? close - open : 0.0
+    float bearBody = close < open ? open - close : 0.0
+    float longBelow = bullBody > 0 and hasRef and open < rBot ? math.max(0.0, math.min(close, rBot) - open) : 0.0
+    float shortAbove = bearBody > 0 and hasRef and open > rTop ? math.max(0.0, open - math.max(close, rTop)) : 0.0
+    float longRatio = bullBody > 0 ? longBelow / bullBody : 0.0
+    float shortRatio = bearBody > 0 ? shortAbove / bearBody : 0.0
+    bool longOut = hasRef and close < rBot
+    bool shortOut = hasRef and close > rTop
+    bool longCross = allowMRCrossEntries and hasRef and open < rBot and close >= rBot and close > open and longRatio >= minCrossBodyOutsidePct
+    bool shortCross = allowMRCrossEntries and hasRef and open > rTop and close <= rTop and close < open and shortRatio >= minCrossBodyOutsidePct
+    float longDist = longCross ? dBelowOpen : dBelowClose
+    float shortDist = shortCross ? dAboveOpen : dAboveClose
+    bool longDistOK = (not useMRDistanceFilter or longDist >= c.mrDist) and (maxMRDistance <= 0 or longDist <= maxMRDistance)
+    bool shortDistOK = (not useMRDistanceFilter or shortDist >= c.mrDist) and (maxMRDistance <= 0 or shortDist <= maxMRDistance)
+    bool rawMRL = gate and allowMR and hasRef and mrPhase and not e.fakeoutPending and bullTrig and (longOut or longCross) and longDistOK
+    bool rawMRS = gate and allowMR and hasRef and mrPhase and not e.fakeoutPending and bearTrig and (shortOut or shortCross) and shortDistOK
+    bool bodyOK = minEntryBody <= 0 or math.abs(close - open) >= minEntryBody
+    bool cooldownOK = cooldownBars <= 0 or na(e.lastLossBar) or (bar_index - e.lastLossBar) > cooldownBars
+    bool lossCapOK = maxLossesPerSession <= 0 or e.sessLosses < maxLossesPerSession
+    bool mrCapHit = f_mrCapHit(e)
+    bool extraOK = bodyOK and cooldownOK and lossCapOK and not mrCapHit
+    bool rawL = (rawContL or rawMRL) and extraOK
+    bool rawS = (rawContS or rawMRS) and extraOK
+    bool exited = false
+    int exitKind = 0
+    float exitPts = 0.0
+    float exitPx = na
+    int exitAcct = 0
+    if e.active
+        if draw and showTradeBoxes
+            if not na(e.riskBox)
+                box.set_right(e.riskBox, bar_index)
+            if not na(e.rewardBox)
+                box.set_right(e.rewardBox, bar_index)
+        if bar_index > e.entryBar
+            if flattenAtSessionEnd and sessionJustEnded
+                exitKind := 3
+                exitPx := open
+            else
+                float tpLevel = tpTradeThrough ? e.tp + e.dir * syminfo.mintick : e.tp
+                bool hitStop = e.dir == 1 ? low <= e.sl : high >= e.sl
+                bool hitTarget = e.dir == 1 ? high >= tpLevel : low <= tpLevel
+                if hitStop and hitTarget
+                    bool winGuess = e.dir == 1 ? close < open : close > open
+                    exitKind := conservativeDualTouch ? 2 : winGuess ? 1 : 2
+                else if hitTarget
+                    exitKind := 1
+                else if hitStop
+                    exitKind := 2
+                if exitKind == 1
+                    exitPx := e.tp
+                else if exitKind == 2
+                    exitPx := e.sl
+                else if flattenAtSessionEnd and flattenTiming == FLAT_CLOSE and sessionEndingNow
+                    exitKind := 3
+                    exitPx := close
+            if exitKind != 0
+                exitPts := e.dir * (exitPx - e.entry)
+                bool isWin = exitKind == 1 or (exitKind == 3 and exitPts > 0)
+                if draw
+                    if showExitLabels
+                        string res = exitKind == 1 ? "TP" : exitKind == 2 ? "SL" : isWin ? "EXIT ✓" : "EXIT ✗"
+                        string tip = (isWin ? "WIN" : "LOSS") + " · " + array.get(SETUP_NAMES, e.setup) + "\nAccount " + f_acct(e.acct) + "\nExit " + str.tostring(exitPx, format.mintick)
+                        if exitKind == 2
+                            label.new(bar_index, exitPx, res, xloc=xloc.bar_index, yloc=yloc.price, style=e.dir == 1 ? label.style_label_up : label.style_label_down, color=shortTradeColor, textcolor=color.white, size=size.tiny, tooltip=tip)
+                        else if exitKind == 1
+                            label.new(bar_index, exitPx, res, xloc=xloc.bar_index, yloc=yloc.price, style=e.dir == 1 ? label.style_label_down : label.style_label_up, color=longTradeColor, textcolor=color.white, size=size.tiny, tooltip=tip)
+                        else
+                            label.new(bar_index, exitPx, res, xloc=xloc.bar_index, yloc=yloc.price, style=label.style_label_left, color=isWin ? longTradeColor : shortTradeColor, textcolor=color.white, size=size.tiny, tooltip=tip)
+                    e.clearLevels()
+                e.recordExit(isWin)
+                if not isWin
+                    e.sessLosses := e.sessLosses + 1
+                    e.lastLossBar := bar_index
+                if exitKind == 2 and e.isCont and e.contAttempt == 1 and e.largeRules and enableLargeContinuation
+                    e.fakeoutPending := true
+                    e.fakeoutDir := e.dir
+                    e.fakeoutSL := e.sl
+                if isWin and e.isCont
+                    e.contLocked := true
+                e.lastRisk := math.abs(e.entry - e.sl)
+                e.lastReward := math.abs(e.tp - e.entry)
+                e.lastDir := e.dir
+                exitAcct := e.acct
+                e.active := false
+                e.dir := 0
+                e.isCont := false
+                e.contAttempt := 0
+                e.largeRules := false
+                e.acct := 0
+                exited := true
+    bool fakeBase = enableLargeContinuation and gate and allowCont and anyContPhase and e.fakeoutPending and not e.active and not (blockSameBarFakeout and exited) and not lastBarBlock and not mrCapHit
+    bool fakeL = fakeBase and e.fakeoutDir == -1 and close > e.fakeoutSL
+    bool fakeS = fakeBase and e.fakeoutDir == 1 and close < e.fakeoutSL
+    bool goL = rawL and not e.active and not exited and not lastBarBlock
+    bool goS = rawS and not e.active and not exited and not lastBarBlock
+    int entered = 0
+    if fakeL or fakeS
+        int d = fakeL ? 1 : -1
+        e.openTrade(d, true, 2, true, 2, largeContinuationStop, largeContinuationTarget, draw)
+        e.contTaken := 2
+        e.fakeoutPending := false
+        e.fakeoutDir := 0
+        e.fakeoutSL := na
+        entered := d
+    else if goL or goS
+        int d = goL ? 1 : -1
+        bool isC = goL ? rawContL : rawContS
+        bool large = enableLargeCandleTPSL and (high - low) > largeContinuationRange
+        float baseStop = na(c.slOverride) ? activeStopPoints : c.slOverride
+        float baseTgt = na(c.tpOverride) ? activeTargetPoints : c.tpOverride
+        int attempt = 0
+        if isC
+            e.contTaken := e.contTaken + 1
+            attempt := e.contTaken
+            if e.fakeoutPending
+                e.fakeoutPending := false
+                e.fakeoutDir := 0
+                e.fakeoutSL := na
+        int setupId = isC ? (attempt == 1 ? 0 : 1) : 3
+        if setupId == 3
+            e.mrTaken := e.mrTaken + 1
+        e.openTrade(d, isC, attempt, large, setupId, large ? largeContinuationStop : baseStop, large ? largeContinuationTarget : baseTgt, draw)
+        entered := d
+    [exited, exitKind, exitPts, exitPx, exitAcct, entered]
+f_useVWAP(string r) =>
+    r == REF_SAME ? tradeTowardVWAP : r == REF_VWAP
+f_cfg(string m, string f, string r, float d, float s, float t) =>
+    Config.new(m, f, f_useVWAP(r), d, s > 0 ? s : na, t > 0 ? t : na)
+f_cfgDesc(string m, string f, string r, float d, float s, float t) =>
+    string ms = m == MODE_BOTH ? "Both" : m == MODE_CONT ? "Cont" : "MR"
+    string fs = f == F_BOS ? "BOS" : f == F_DISP ? "Disp" : "BOS+D"
+    string rs = f_useVWAP(r) ? "VWAP" : "FV"
+    ms + " | " + fs + " | " + rs + " | d" + str.tostring(d) + " | " + (s > 0 ? str.tostring(s) : "sess") + "/" + (t > 0 ? str.tostring(t) : "sess")
+var Config mainCfg = Config.new(tradeMode, entryFilter, tradeTowardVWAP, mrDistancePoints, na, na)
+var string mainDesc = f_cfgDesc(tradeMode, entryFilter, REF_SAME, mrDistancePoints, 0.0, 0.0)
+var array<bool> labOn = array.from(lab1On, lab2On, lab3On, lab4On, lab5On, lab6On)
+var array<Config> labCfg = array.from(f_cfg(lab1Mode, lab1Filt, lab1Ref, lab1Dist, lab1SL, lab1TP), f_cfg(lab2Mode, lab2Filt, lab2Ref, lab2Dist, lab2SL, lab2TP), f_cfg(lab3Mode, lab3Filt, lab3Ref, lab3Dist, lab3SL, lab3TP), f_cfg(lab4Mode, lab4Filt, lab4Ref, lab4Dist, lab4SL, lab4TP), f_cfg(lab5Mode, lab5Filt, lab5Ref, lab5Dist, lab5SL, lab5TP), f_cfg(lab6Mode, lab6Filt, lab6Ref, lab6Dist, lab6SL, lab6TP))
+var array<string> labDesc = array.from(f_cfgDesc(lab1Mode, lab1Filt, lab1Ref, lab1Dist, lab1SL, lab1TP), f_cfgDesc(lab2Mode, lab2Filt, lab2Ref, lab2Dist, lab2SL, lab2TP), f_cfgDesc(lab3Mode, lab3Filt, lab3Ref, lab3Dist, lab3SL, lab3TP), f_cfgDesc(lab4Mode, lab4Filt, lab4Ref, lab4Dist, lab4SL, lab4TP), f_cfgDesc(lab5Mode, lab5Filt, lab5Ref, lab5Dist, lab5SL, lab5TP), f_cfgDesc(lab6Mode, lab6Filt, lab6Ref, lab6Dist, lab6SL, lab6TP))
+var Engine mainEng = f_newEngine()
+var array<Engine> labEng = array.from(f_newEngine(), f_newEngine(), f_newEngine(), f_newEngine(), f_newEngine(), f_newEngine())
+var array<float> gSL = f_parseList(gridSLText)
+var array<float> gTP = f_parseList(gridTPText)
+var array<Engine> gridEng = array.new<Engine>()
+var array<Config> gridCfg = array.new<Config>()
+if barstate.isfirst and showGrid and array.size(gSL) > 0 and array.size(gTP) > 0
+    for a = 0 to array.size(gSL) - 1
+        for b = 0 to array.size(gTP) - 1
+            array.push(gridCfg, Config.new(tradeMode, entryFilter, tradeTowardVWAP, mrDistancePoints, array.get(gSL, a), array.get(gTP, b)))
+            array.push(gridEng, f_newEngine())
+bool runNow = not confirmOnClose or barstate.isconfirmed
+bool mExited = false
+int mKind = 0
+float mPts = 0.0
+float mPx = na
+int mAcct = 0
+int mEntered = 0
+if runNow
+    [x0, k0, p0, q0, a0, n0] = mainEng.step(mainCfg, showTradeSignals, true)
+    mExited := x0
+    mKind := k0
+    mPts := p0
+    mPx := q0
+    mAcct := a0
+    mEntered := n0
+    if showLab
+        for k = 0 to 5
+            if array.get(labOn, k)
+                Engine le = array.get(labEng, k)
+                [lx, lk, lp, lq, la, ln] = le.step(array.get(labCfg, k), true, false)
+    int gN = array.size(gridEng)
+    if gN > 0
+        for g = 0 to gN - 1
+            Engine ge = array.get(gridEng, g)
+            [gx, gk, gp, gq, ga, gn] = ge.step(array.get(gridCfg, g), true, false)
+var array<int> lastRes = array.new_int()
+if mExited
+    bool mWin = mKind == 1 or (mKind == 3 and mPts > 0)
+    float mDollars = mKind == 1 ? winDollarAmount : mKind == 2 ? -lossDollarAmount : mPts >= 0 ? winDollarAmount * mPts / math.max(mainEng.lastReward, syminfo.mintick) : -lossDollarAmount * math.abs(mPts) / math.max(mainEng.lastRisk, syminfo.mintick)
+    todayT += 1
+    if mWin
+        todayW += 1
+    array.push(resTime, time)
+    array.push(resWin, mWin)
+    array.push(lastRes, mWin ? 1 : 0)
+    if array.size(lastRes) > 20
+        array.shift(lastRes)
+    if mAcct >= 1 and mAcct <= 10
+        int ai = mAcct - 1
+        array.set(accountTrades, ai, array.get(accountTrades, ai) + 1)
+        if mWin
+            array.set(accountWins, ai, array.get(accountWins, ai) + 1)
+        else
+            array.set(accountLosses, ai, array.get(accountLosses, ai) + 1)
+        array.set(accountDollarPL, ai, array.get(accountDollarPL, ai) + mDollars)
+        string ord = array.get(accountWLOrder, ai) + (mWin ? "W" : "L")
+        bool resetAcct = false
+        if accountDisplayMode == "Blown/Passed Reset"
+            if not mWin and str.length(ord) >= 2 and str.substring(ord, str.length(ord) - 2) == "LL"
+                array.set(accountBlown, ai, array.get(accountBlown, ai) + 1)
+                resetAcct := true
+            else if mWin and array.get(accountDollarPL, ai) >= passedThreshold
+                array.set(accountPassed, ai, array.get(accountPassed, ai) + 1)
+                resetAcct := true
+        if resetAcct
+            array.set(accountTrades, ai, 0)
+            array.set(accountWins, ai, 0)
+            array.set(accountLosses, ai, 0)
+            array.set(accountDollarPL, ai, 0.0)
+            ord := ""
+        if str.length(ord) > 20
+            ord := str.substring(ord, str.length(ord) - 20, str.length(ord))
+        array.set(accountWLOrder, ai, ord)
+if mEntered != 0
+    mainEng.acct := nextAccount
+    nextAccount := nextAccount >= accountCount ? 1 : nextAccount + 1
+bgcolor(highlightEntryBar and mEntered != 0 ? color.new(mEntered == 1 ? longTradeColor : shortTradeColor, 78) : na, title="New Trade Highlight")
+string exitMsg = ""
+string entryMsg = ""
+if alertOnExits and mExited
+    string xSide = mainEng.lastDir == 1 ? "LONG" : "SHORT"
+    string xPx = str.tostring(mPx, format.mintick)
+    if mKind == 1
+        exitMsg := "✓ TP HIT · " + f_acct(mAcct) + " " + xSide + " · WIN @ " + xPx
+    else if mKind == 2
+        exitMsg := "✗ SL HIT · " + f_acct(mAcct) + " " + xSide + " · LOSS @ " + xPx
+    else
+        exitMsg := "■ SESSION END · CLOSE " + f_acct(mAcct) + " " + xSide + " NOW @ ~" + xPx + " · counts as " + (mPts > 0 ? "WIN" : "LOSS")
+if mEntered != 0
+    string eSess = "-"
+    if mainEng.sess >= 0
+        eSess := array.get(sName, mainEng.sess)
+    entryMsg := (mEntered == 1 ? "▲ LONG" : "▼ SHORT") + " · " + f_acct(mainEng.acct) + " · " + array.get(SETUP_NAMES, mainEng.setup) + " · " + eSess + "\nEntry " + str.tostring(mainEng.entry, format.mintick) + "  |  SL " + str.tostring(mainEng.sl, format.mintick) + " (" + str.tostring(mainEng.stopPts, "0.##") + ")  |  TP " + str.tostring(mainEng.tp, format.mintick) + " (" + str.tostring(mainEng.targetPts, "0.##") + ")\nUse these exact SL/TP prices · valid until price touches either one"
+string tradeMsg = exitMsg != "" and entryMsg != "" ? exitMsg + "\n\n" + entryMsg : exitMsg + entryMsg
+if enableAlerts and tradeMsg != ""
+    alert(tradeMsg, confirmOnClose ? alert.freq_all : alert.freq_once_per_bar_close)
+bool liveCheck = barstate.islast and mainEng.active and bar_index > mainEng.entryBar
+float liveTP = tpTradeThrough ? mainEng.tp + mainEng.dir * syminfo.mintick : mainEng.tp
+bool tpReached = liveCheck and (mainEng.dir == 1 ? high >= liveTP : low <= liveTP)
+bool slReached = liveCheck and (mainEng.dir == 1 ? low <= mainEng.sl : high >= mainEng.sl)
+if barstate.islast and mainEng.active
+    int x2 = bar_index + 8
+    if showTradeBoxes
+        if not na(mainEng.riskBox)
+            box.set_right(mainEng.riskBox, bar_index)
+        if not na(mainEng.rewardBox)
+            box.set_right(mainEng.rewardBox, bar_index)
+    if not na(mainEng.enLn)
+        line.set_x2(mainEng.enLn, x2)
+    if not na(mainEng.slLn)
+        line.set_x2(mainEng.slLn, x2)
+    if not na(mainEng.tpLn)
+        line.set_x2(mainEng.tpLn, x2)
+    if not na(mainEng.slLb)
+        label.set_x(mainEng.slLb, x2)
+    if not na(mainEng.tpLb)
+        label.set_x(mainEng.tpLb, x2)
+f_cell(table t, int col, int row, string txt, color tc, color bg, string tip = "") =>
+    table.cell(t, col, row, txt, text_color=tc, bgcolor=bg, text_size=tblSize, tooltip=tip)
+f_cellL(table t, int col, int row, string txt, color tc, color bg) =>
+    table.cell(t, col, row, txt, text_color=tc, bgcolor=bg, text_size=tblSize, text_halign=text.align_left)
+f_bucketRow(table t, int row, string name, int tr, int w, int sessions, color bg) =>
+    float wr = tr > 0 ? w * 100.0 / tr : 0.0
+    float wl = f_wilsonLow(w, tr) * 100.0
+    color nc = tr >= minTrust ? cText : cMuted
+    f_cellL(t, 0, row, name, cText, bg)
+    f_cell(t, 1, row, str.tostring(tr), nc, bg)
+    f_cell(t, 2, row, f_perSess(tr, sessions), cAccent, bg)
+    f_cell(t, 3, row, str.tostring(w), cText, bg)
+    f_cell(t, 4, row, str.tostring(tr - w), cText, bg)
+    f_cell(t, 5, row, f_pct(w, tr), cText, tr > 0 ? color.new(f_heat(wr, 35, 65), 50) : bg)
+    f_cell(t, 6, row, tr > 0 ? str.tostring(wl, "0.0") + "%" : "-", tr > 0 and wl >= 50 ? cPos : nc, bg)
+f_labRow(table t, int row, string tag, string desc, Engine e, color bg) =>
+    float wr = e.trades > 0 ? e.wins * 100.0 / e.trades : 0.0
+    float wl = f_wilsonLow(e.wins, e.trades) * 100.0
+    color nc = e.trades >= minTrust ? cText : cMuted
+    f_cell(t, 0, row, tag, cText, bg)
+    f_cellL(t, 1, row, desc, cText, bg)
+    f_cell(t, 2, row, str.tostring(e.trades), nc, bg)
+    f_cell(t, 3, row, f_perSess(e.trades, sessCount), cAccent, bg)
+    f_cell(t, 4, row, str.tostring(e.wins) + "-" + str.tostring(e.losses), cMuted, bg)
+    f_cell(t, 5, row, f_pct(e.wins, e.trades), cText, e.trades > 0 ? color.new(f_heat(wr, 35, 65), 50) : bg)
+    f_cell(t, 6, row, e.trades > 0 ? str.tostring(wl, "0.0") + "%" : "-", e.trades > 0 and wl >= 50 ? cPos : nc, bg)
+    f_cell(t, 7, row, str.tostring(e.maxLossStreak), cText, bg)
+    if useOOS
+        float owr = e.oosTrades > 0 ? e.oosWins * 100.0 / e.oosTrades : 0.0
+        f_cell(t, 8, row, f_pct(e.oosWins, e.oosTrades), cText, e.oosTrades > 0 ? color.new(f_heat(owr, 35, 65), 50) : bg)
+        f_cell(t, 9, row, str.tostring(e.oosTrades), cMuted, bg)
+bool drawResearch = barstate.islastconfirmedhistory or (barstate.isrealtime and barstate.isconfirmed) or (barstate.islast and not confirmOnClose)
+bool resetMode = accountDisplayMode == "Blown/Passed Reset"
+f_streaks(array<int> ts, array<bool> ws, int fromTime) =>
+    int maxW = 0
+    int maxL = 0
+    int curW = 0
+    int curL = 0
+    int sz = array.size(ts)
+    int st = sz
+    while st > 0 and array.get(ts, st - 1) >= fromTime
+        st -= 1
+    if st < sz
+        for k = st to sz - 1
+            if array.get(ws, k)
+                curW += 1
+                curL := 0
+            else
+                curL += 1
+                curW := 0
+            maxW := math.max(maxW, curW)
+            maxL := math.max(maxL, curL)
+    [maxW, maxL, sz - st]
+var table accountTable = table.new(f_pos(accountTablePositionInput), 7, 15, frame_color=cGrid, frame_width=1, border_color=cGrid, border_width=1)
+if barstate.islast
+    table.clear(accountTable, 0, 0, 6, 14)
+    if showAcctCard and accountTableStyle == "Compact"
+        color kBg = isMid ? color.new(#0B1220, 12) : color.new(color.black, 55)
+        color kLabel = isMid ? #64748B : color.silver
+        color kWin = isMid ? #7DD3FC : color.white
+        color kAvg = isMid ? #E2E8F0 : color.white
+        color kBest = isMid ? #6EE7B7 : color.lime
+        int bestIx = -1
+        float bestWR = -1.0
+        int bestN = 0
+        for s = 0 to 4
+            int n = array.get(mainEng.sessTrades, s)
+            if n >= bestSessMinTrades
+                float wr = array.get(mainEng.sessWins, s) * 1.0 / n
+                if wr > bestWR or (wr == bestWR and n > bestN)
+                    bestIx := s
+                    bestWR := wr
+                    bestN := n
+        string bestTxt = bestIx >= 0 ? "S" + str.tostring(bestIx + 1) + "  " + str.tostring(bestWR * 100.0, "0.0") + "%" : "-"
+        string bestTip = bestIx >= 0 ? array.get(sName, bestIx) + "\n" + str.tostring(array.get(mainEng.sessWins, bestIx)) + " wins from " + str.tostring(bestN) + " trades" : "No session has " + str.tostring(bestSessMinTrades) + "+ trades yet"
+        string winTip = str.tostring(mainEng.wins) + "W  " + str.tostring(mainEng.losses) + "L  ·  " + str.tostring(mainEng.trades) + " trades\nWorst-case " + str.tostring(f_wilsonLow(mainEng.wins, mainEng.trades) * 100.0, "0.0") + "%\nToday " + str.tostring(todayW) + "W " + str.tostring(todayT - todayW) + "L"
+        string avgTip = str.tostring(mainEng.trades) + " trades over " + str.tostring(sessCount) + " sessions"
+        string valSize =accountTableSizeInput == "Tiny" ? size.small : accountTableSizeInput == "Small" ? size.normal : accountTableSizeInput == "Normal" ? size.large : size.huge
+        table.set_border_width(accountTable, 0)
+        table.cell(accountTable, 0, 0, "WIN RATE", text_color=kLabel, bgcolor=kBg, text_size=tblSize)
+        table.cell(accountTable, 1, 0, "TRADES / SESSION", text_color=kLabel, bgcolor=kBg, text_size=tblSize)
+        table.cell(accountTable, 2, 0, "BEST SESSION", text_color=kLabel, bgcolor=kBg, text_size=tblSize)
+        table.cell(accountTable, 0, 1, "  " + f_pct(mainEng.wins, mainEng.trades) + "  ", text_color=kWin, bgcolor=kBg, text_size=valSize, tooltip=winTip)
+        table.cell(accountTable, 1, 1, "  " + f_perSess(mainEng.trades, sessCount) + "  ", text_color=kAvg, bgcolor=kBg, text_size=valSize, tooltip=avgTip)
+        table.cell(accountTable, 2, 1, "  " + bestTxt + "  ", text_color=kBest, bgcolor=kBg, text_size=valSize, tooltip=bestTip)
+        color kSpan = isMid ? #C4B5FD : color.white
+        string spanTip = str.format_time(firstTime, "MMM d yyyy, HH:mm", sessionTimezone) + "  →  " + str.format_time(time, "MMM d yyyy, HH:mm", sessionTimezone) + "\n" + str.tostring(bar_index + 1, "#,###") + " candles  ·  " + str.tostring(tradingDaysLoaded) + " trading days  ·  " + str.tostring(sessCount) + " sessions\nSet by your plan's chart bar limit (Premium ≈ 20,000 candles)."
+        table.cell(accountTable, 3, 0, "TESTED", text_color=kLabel, bgcolor=kBg, text_size=tblSize)
+        table.cell(accountTable, 3, 1, "  " + f_span(time - firstTime) + "  ", text_color=kSpan, bgcolor=kBg, text_size=valSize, tooltip=spanTip)
+    else if showAcctCard
+        table.set_border_width(accountTable, 1)
+        int lastCol = resetMode ? 6 : 5
+        string card = ""
+        string cardTip = ""
+        color cardBg = cSub
+        color cardTc = cMuted
+        if mainEng.active
+            string sideTxt = mainEng.dir == 1 ? "LONG" : "SHORT"
+            string touchTxt = tpReached and slReached ? "  ·  TP and SL both touched: don't enter, result at candle close" : tpReached ? "  ·  TP touched: don't enter, win counts at candle close" : slReached ? "  ·  SL touched: don't enter, loss counts at candle close" : "  ·  OK to enter: SL and TP untouched"
+            card := "● LIVE  " + f_acct(mainEng.acct) + " " + sideTxt + " · " + array.get(SETUP_NAMES, mainEng.setup) + "  ·  Entry " + str.tostring(mainEng.entry, format.mintick) + "  ·  SL " + str.tostring(mainEng.sl, format.mintick) + "  ·  TP " + str.tostring(mainEng.tp, format.mintick) + "  ·  " + str.tostring(math.round((time - mainEng.entryTime) / 60000.0)) + " min" + touchTxt
+            cardTip := f_tradeTip(mainEng, mainEng.acct)
+            cardBg := color.new(mainEng.dir == 1 ? cPos : cNeg, 72)
+            cardTc := cText
+        else
+            string whereTxt = "  ·  outside sessions"
+            if anyActive
+                whereTxt := "  ·  in " + array.get(sName, activeIdx) + (anyContPhase ? " · continuation window" : "") + f_mrTxt(mainEng)
+            card := "○ Flat · waiting for setup  ·  next account " + f_acct(nextAccount) + whereTxt
+        string streakTxt = mainEng.curLossStreak > 0 ? str.tostring(mainEng.curLossStreak) + "L" : mainEng.curWinStreak > 0 ? str.tostring(mainEng.curWinStreak) + "W" : "-"
+        string statusText = "Win " + f_pct(mainEng.wins, mainEng.trades) + "  (worst-case " + str.tostring(f_wilsonLow(mainEng.wins, mainEng.trades) * 100.0, "0.0") + "%)  ·  " + str.tostring(mainEng.trades) + " trades (" + f_perSess(mainEng.trades, sessCount) + " per session)  ·  Streak " + streakTxt + "  ·  Max L-streak " + str.tostring(mainEng.maxLossStreak) + "   |   Today " + str.tostring(todayW) + "W " + str.tostring(todayT - todayW) + "L" + (todayT > 0 ? " (" + f_pct(todayW, todayT) + ")" : "")
+        if resetMode
+            int totalBlown = 0
+            int totalPassed = 0
+            for a = 0 to 9
+                totalBlown += array.get(accountBlown, a)
+                totalPassed += array.get(accountPassed, a)
+            statusText += "   |   Blown " + str.tostring(totalBlown) + "  Passed " + str.tostring(totalPassed) + " (" + f_pct(totalPassed, totalPassed + totalBlown) + " pass rate)"
+        [dW, dL, dN] = f_streaks(resTime, resWin, dayStartTime)
+        [wW, wL, wN] = f_streaks(resTime, resWin, time - 7 * 86400000)
+        string periodTxt = "no trades yet"
+        if array.size(resTime) > 0
+            int firstT = array.get(resTime, 0)
+            periodTxt := str.tostring(array.size(resTime)) + " trades from " + str.format_time(firstT, "MMM d", sessionTimezone) + " to " + str.format_time(time, "MMM d", sessionTimezone) + " (" + str.tostring((time - firstT) / 86400000.0, "0.0") + " days)"
+        string streakRow = "Today: max win streak " + str.tostring(dW) + " · max loss streak " + str.tostring(dL) + "   |   Last 7 days: max win streak " + str.tostring(wW) + " · max loss streak " + str.tostring(wL) + " (" + str.tostring(wN) + " trades)   |   " + periodTxt
+        table.merge_cells(accountTable, 0, 0, lastCol, 0)
+        f_cell(accountTable, 0, 0, card, cardTc, cardBg, cardTip)
+        table.merge_cells(accountTable, 0, 1, lastCol, 1)
+        f_cell(accountTable, 0, 1, statusText, cMuted, cSub)
+        table.merge_cells(accountTable, 0, 2, lastCol, 2)
+        f_cell(accountTable, 0, 2, streakRow, cText, cSub)
+        if showAcctRows
+            array<string> aHdr = array.from("Acct", "Trades", "W", "L", "Win%")
+            if resetMode
+                array.push(aHdr, "To Pass")
+            array.push(aHdr, "W/L Order")
+            for h = 0 to lastCol
+                f_cell(accountTable, h, 3, array.get(aHdr, h), cText, cHdr, resetMode and h == 5 ? "Wins still needed to pass. ⚠ = last trade was a loss: one more loss in a row blows the account." : "")
+            for acct = 1 to 10
+                if acct <= accountCount
+                    int row = acct + 3
+                    int ix = acct - 1
+                    int aT = array.get(accountTrades, ix)
+                    int aW = array.get(accountWins, ix)
+                    string aO = array.get(accountWLOrder, ix)
+                    bool isLive = mainEng.active and acct == mainEng.acct
+                    bool isNext = not mainEng.active and acct == nextAccount
+                    color rbg = isLive ? color.new(mainEng.dir == 1 ? cPos : cNeg, 78) : isNext ? cHi : acct % 2 == 0 ? cRowB : cRowA
+                    string wlTxt = aO == "" ? "-" : str.replace_all(str.replace_all(aO, "W", "✓"), "L", "✗")
+                    f_cell(accountTable, 0, row, (isLive ? "● A" : isNext ? "▸ A" : "A") + str.tostring(acct), cText, rbg, f_acct(acct))
+                    f_cell(accountTable, 1, row, str.tostring(aT), cText, rbg)
+                    f_cell(accountTable, 2, row, str.tostring(aW), cText, rbg)
+                    f_cell(accountTable, 3, row, str.tostring(array.get(accountLosses, ix)), cText, rbg)
+                    f_cell(accountTable, 4, row, f_pct(aW, aT), cText, rbg)
+                    if resetMode
+                        float remaining = passedThreshold - array.get(accountDollarPL, ix)
+                        int winsNeeded = remaining <= 0 ? 0 : math.ceil(remaining / winDollarAmount)
+                        bool oneFromBlown = str.endswith(aO, "L")
+                        f_cell(accountTable, 5, row, str.tostring(winsNeeded) + "W" + (oneFromBlown ? " ⚠" : ""), oneFromBlown ? cNeg : cText, rbg)
+                    f_cellL(accountTable, lastCol, row, wlTxt, cText, rbg)
+            f_cell(accountTable, 0, 14, "TOTAL", cText, cHdr)
+            f_cell(accountTable, 1, 14, str.tostring(mainEng.trades), cText, cHdr)
+            f_cell(accountTable, 2, 14, str.tostring(mainEng.wins), cText, cHdr)
+            f_cell(accountTable, 3, 14, str.tostring(mainEng.losses), cText, cHdr)
+            f_cell(accountTable, 4, 14, f_pct(mainEng.wins, mainEng.trades), cText, cHdr)
+            if resetMode
+                f_cell(accountTable, 5, 14, "", cText, cHdr)
+            f_cell(accountTable, lastCol, 14, "", cText, cHdr)
+var table execTable = table.new(f_pos(execPanelPos), 1, 2, frame_color=cGrid, frame_width=1, border_width=0)
+if barstate.islast
+    table.clear(execTable, 0, 0, 0, 1)
+    if showExecT
+        string pTop = ""
+        string pSub = ""
+        color pBg = cSub
+        color pTc = cText
+        if mainEng.active
+            int age = bar_index - mainEng.entryBar
+            bool touched = tpReached or slReached
+            bool fresh = age <= 1 and not touched
+            string ticks = str.tostring(math.round(mainEng.stopPts / syminfo.mintick)) + " / " + str.tostring(math.round(mainEng.targetPts / syminfo.mintick)) + " ticks"
+            bool odd = not na(activeStopPoints) and (mainEng.stopPts != activeStopPoints or mainEng.targetPts != activeTargetPoints)
+            pTop := fresh ? (mainEng.dir == 1 ? "▲ BUY NOW" : "▼ SELL NOW") + "  ·  " + f_acct(mainEng.acct) : "IN TRADE  ·  " + f_acct(mainEng.acct) + " " + (mainEng.dir == 1 ? "LONG" : "SHORT")
+            if touched
+                pTop += "  ·  " + (tpReached ? "TP" : "SL") + " touched: don't enter"
+            pSub := "Bracket SL " + str.tostring(mainEng.stopPts, "0.##") + " / TP " + str.tostring(mainEng.targetPts, "0.##") + " pts  (" + ticks + ")" + (odd ? "  ⚠ NOT your usual bracket" : "") + "   ·   SL " + str.tostring(mainEng.sl, format.mintick) + "  TP " + str.tostring(mainEng.tp, format.mintick)
+            pBg := color.new(mainEng.dir == 1 ? cPos : cNeg, fresh ? 10 : 70)
+        else
+            pTop := f_mrCapHit(mainEng) ? "DONE FOR THIS SESSION  ·  MR limit reached" : "FLAT  ·  next trade on " + f_acct(nextAccount)
+            pSub := "outside sessions"
+            if anyActive
+                pSub := "in " + array.get(sName, activeIdx) + (anyContPhase ? "  ·  continuation window" : "") + f_mrTxt(mainEng)
+            pTc := cMuted
+        table.cell(execTable, 0, 0, pTop, text_color=pTc, bgcolor=pBg, text_size=f_size(execPanelSize))
+        table.cell(execTable, 0, 1, pSub, text_color=pTc, bgcolor=pBg, text_size=execPanelSize == "Huge" ? size.large : execPanelSize == "Large" ? size.normal : size.small)
+var table breakdownTable = table.new(f_pos(breakdownPosInput), 7, 12, frame_color=cGrid, frame_width=1, border_color=cGrid, border_width=1)
+if drawResearch
+    table.clear(breakdownTable, 0, 0, 6, 11)
+    if showBreakT
+        table.merge_cells(breakdownTable, 0, 0, 6, 0)
+        f_cell(breakdownTable, 0, 0, "WIN-RATE BREAKDOWN  ·  main config  ·  " + str.tostring(sessCount) + " sessions", cAccent, cTitle)
+        [strip, w20, n20] = f_strip(lastRes)
+        table.merge_cells(breakdownTable, 0, 1, 6, 1)
+        f_cell(breakdownTable, 0, 1, n20 == 0 ? "No trades yet" : "Last " + str.tostring(n20) + ":  " + strip + "   " + f_pct(w20, n20), cText, cSub)
+        array<string> bHdr = array.from("Bucket", "Trades", "Per Sess", "W", "L", "Win%", "Worst")
+        for h = 0 to 6
+            f_cell(breakdownTable, h, 2, array.get(bHdr, h), cText, cHdr, h == 2 ? "Average trades per session" : h == 6 ? "Worst-case win rate: the lowest your true win rate is likely to be (95% confidence) given how many trades there are" : "")
+        for s = 0 to 3
+            f_bucketRow(breakdownTable, s + 3, array.get(SETUP_NAMES, s), array.get(mainEng.setupTrades, s), array.get(mainEng.setupWins, s), sessCount, s % 2 == 0 ? cRowA : cRowB)
+        for s = 0 to 4
+            f_bucketRow(breakdownTable, s + 7, array.get(sName, s), array.get(mainEng.sessTrades, s), array.get(mainEng.sessWins, s), array.get(sessStartCount, s), s % 2 == 0 ? cRowB : cRowA)
+var table labTable = table.new(f_pos(labPosInput), 10, 10, frame_color=cGrid, frame_width=1, border_color=cGrid, border_width=1)
+if drawResearch
+    table.clear(labTable, 0, 0, 9, 9)
+    if showLabT
+        int lastCol = useOOS ? 9 : 7
+        table.merge_cells(labTable, 0, 0, lastCol, 0)
+        f_cell(labTable, 0, 0, "SETTINGS LAB  ·  win rate  ·  same bars  ·  " + str.tostring(daysLoaded, "0.0") + " days of data loaded", cAccent, cTitle)
+        array<string> hdr = array.from("#", "Config", "Trades", "Per Sess", "W-L", "Win%", "Worst", "L-streak", "OOS Win%", "OOS n")
+        array<string> tips = array.from("", "", "Grey = fewer trades than your trust threshold", "Average trades per session", "Wins - losses", "", "Worst-case win rate (95% confidence). Green = still above 50% even in the unlucky case", "Most losses in a row", "Win rate on trades entered after the out-of-sample date", "Trades entered after the out-of-sample date")
+        for h = 0 to lastCol
+            f_cell(labTable, h, 1, array.get(hdr, h), cText, cHdr, array.get(tips, h))
+        float bestScore = -1.0
+        int bestIdx = -2
+        if mainEng.trades > 0
+            bestScore := f_wilsonLow(mainEng.wins, mainEng.trades)
+            bestIdx := -1
+        for k = 0 to 5
+            Engine le = array.get(labEng, k)
+            if array.get(labOn, k) and le.trades > 0
+                float sc = f_wilsonLow(le.wins, le.trades)
+                if sc > bestScore
+                    bestScore := sc
+                    bestIdx := k
+        f_labRow(labTable, 2, bestIdx == -1 ? "★ Main" : "Main", mainDesc, mainEng, cSub)
+        for k = 0 to 5
+            if array.get(labOn, k)
+                f_labRow(labTable, k + 3, (bestIdx == k ? "★ " : "") + str.tostring(k + 1), array.get(labDesc, k), array.get(labEng, k), k % 2 == 0 ? cRowA : cRowB)
+        table.merge_cells(labTable, 0, 9, lastCol, 9)
+        f_cell(labTable, 0, 9, "★ best worst-case win rate  ·  grey = under " + str.tostring(minTrust) + " trades, not trustworthy yet", cMuted, cTitle)
+var table gridTable = table.new(f_pos(gridPosInput), 6, 8, frame_color=cGrid, frame_width=1, border_color=cGrid, border_width=1)
+if drawResearch
+    table.clear(gridTable, 0, 0, 5, 7)
+    int nS = array.size(gSL)
+    int nT = array.size(gTP)
+    if showGridT and nS > 0 and nT > 0 and array.size(gridEng) == nS * nT
+        table.merge_cells(gridTable, 0, 0, nT, 0)
+        f_cell(gridTable, 0, 0, "SL x TP GRID  ·  " + gridMetric + "  ·  main config", cAccent, cTitle)
+        f_cell(gridTable, 0, 1, "SL ↓  TP →", cMuted, cHdr)
+        for b = 0 to nT - 1
+            f_cell(gridTable, b + 1, 1, str.tostring(array.get(gTP, b)), cText, cHdr)
+        float gBest = -1.0
+        int gBestIx = -1
+        for g = 0 to nS * nT - 1
+            Engine ge = array.get(gridEng, g)
+            if ge.trades > 0
+                float sc = f_wilsonLow(ge.wins, ge.trades)
+                if sc > gBest
+                    gBest := sc
+                    gBestIx := g
+        for a = 0 to nS - 1
+            f_cell(gridTable, 0, a + 2, str.tostring(array.get(gSL, a)), cText, cHdr)
+            for b = 0 to nT - 1
+                int gi = a * nT + b
+                Engine ge = array.get(gridEng, gi)
+                float wr = ge.trades > 0 ? ge.wins * 100.0 / ge.trades : 0.0
+                float wl = f_wilsonLow(ge.wins, ge.trades) * 100.0
+                float v = gridMetric == GM_WR ? wr : wl
+                float lo = gridMetric == GM_WR ? 35.0 : 25.0
+                float hi = gridMetric == GM_WR ? 70.0 : 60.0
+                color bg = ge.trades > 0 ? color.new(f_heat(v, lo, hi), 35) : cRowA
+                string txt = (gi == gBestIx ? "★ " : "") + (ge.trades > 0 ? str.tostring(v, "0") + "%" : "-") + " · " + f_perSess(ge.trades, sessCount) + "/s"
+                string tip = "SL " + str.tostring(array.get(gSL, a)) + " / TP " + str.tostring(array.get(gTP, b)) + "\n" + str.tostring(ge.trades) + " trades · " + str.tostring(ge.wins) + "W " + str.tostring(ge.losses) + "L\nWin " + f_pct(ge.wins, ge.trades) + " (worst-case " + str.tostring(wl, "0.0") + "%)"
+                f_cell(gridTable, b + 1, a + 2, txt, ge.trades >= minTrust ? cText : cMuted, bg, tip)
+        table.merge_cells(gridTable, 0, nS + 2, nT, nS + 2)
+        f_cell(gridTable, 0, nS + 2, "win% · trades per session  ·  ★ best worst-case  ·  note: a wider SL or smaller TP lifts win rate by itself", cMuted, cTitle)
+plot(close)
+
+
+// === CSV DATA EXPORT PLOTS (visible in Data Window & CSV export only) ===
+// 1. Fair Value Box levels (current active session)
+plot(hasActiveFV ? activeFVTop : na, title="FV Top", display=display.data_window)
+plot(hasActiveFV ? activeFVBottom : na, title="FV Bottom", display=display.data_window)
+
+// 2. VWAP (already plotted on chart, this guarantees a clean export column)
+plot(marketOpenVWAP, title="VWAP Export", display=display.data_window)
+
+// 3. BOS & Displacement Flags (1 = Bullish, -1 = Bearish, 0 = None)
+plot(bullBOS ? 1 : bearBOS ? -1 : 0, title="BOS (1=Bull,-1=Bear)", display=display.data_window)
+plot(bullBOSDisplacement ? 1 : bearBOSDisplacement ? -1 : 0, title="BOS+Disp (1=Bull,-1=Bear)", display=display.data_window)
+
+// 4. Trade Entries
+plot(mEntered != 0 ? mEntered : na, title="Entry Signal (1=L,-1=S)", display=display.data_window)
+plot(mEntered != 0 ? mainEng.entry : na, title="Entry Price", display=display.data_window)
+plot(mEntered != 0 ? mainEng.sl : na, title="Entry SL", display=display.data_window)
+plot(mEntered != 0 ? mainEng.tp : na, title="Entry TP", display=display.data_window)
+plot(mEntered != 0 ? mainEng.setup : na, title="Setup (0=C1,1=C2,2=FO,3=MR)", display=display.data_window)
+plot(mEntered != 0 ? mainEng.sess + 1 : na, title="Session (1-5)", display=display.data_window)
+
+// 5. Trade Exits
+plot(mExited ? mKind : na, title="Exit Kind (1=TP,2=SL,3=Sess)", display=display.data_window)
+plot(mExited ? mPx : na, title="Exit Price", display=display.data_window)
+plot(mExited ? mPts : na, title="Exit Points", display=display.data_window)
+
+// 6. Active Trade Box Levels (tracks the ongoing trade/risk/reward box on every bar)
+plot(mainEng.active ? mainEng.entry : na, title="Active Box Entry", display=display.data_window)
+plot(mainEng.active ? mainEng.sl : na, title="Active Box SL", display=display.data_window)
+plot(mainEng.active ? mainEng.tp : na, title="Active Box TP", display=display.data_window)
+
+// === FULL BRACKET BOX EXPORT (non-invasive, same-bar safe) ===
+var int   bx_id           = 0
+var int   bx_side         = 0
+var int   bx_setup        = na
+var int   bx_sess         = na
+var int   bx_entry_bar    = na
+var int   bx_entry_ms     = na
+var float bx_entry_px     = na
+var float bx_sl_px        = na
+var float bx_tp_px        = na
+var bool  bx_open         = false
+
+var int   last_closed_id  = na
+var int   last_closed_dur_bars = na
+var float last_closed_dur_mins = na
+var int   last_closed_evt = na
+
+// 1. Capture exiting trade metadata BEFORE any same-bar reversal overwrites bx_*
+int   exit_evt_now = na
+int   exit_id_now  = na
+int   exit_bars_now = na
+float exit_mins_now = na
+if mExited
+    exit_evt_now  := mKind == 1 ? 2 : mKind == 2 ? 3 : 4
+    exit_id_now   := bx_open ? bx_id : last_closed_id
+    exit_bars_now := bx_open and not na(bx_entry_bar) ? (bar_index - bx_entry_bar) : na
+    exit_mins_now := bx_open and not na(bx_entry_ms)  ? ((time - bx_entry_ms) / 60000.0) : na
+    last_closed_id       := exit_id_now
+    last_closed_dur_bars := exit_bars_now
+    last_closed_dur_mins := exit_mins_now
+    last_closed_evt      := exit_evt_now
+    if mEntered == 0
+        bx_open := false
+        bx_side := 0
+
+// 2. Latch new entry (including same-bar fakeout reversals)
+int entry_evt_now = na
+if mEntered != 0
+    bx_id        += 1
+    bx_side      := mEntered
+    bx_setup     := mainEng.setup
+    bx_sess      := mainEng.sess >= 0 ? mainEng.sess + 1 : na
+    bx_entry_bar := mainEng.entryBar
+    bx_entry_ms  := mainEng.entryTime
+    bx_entry_px  := mainEng.entry
+    bx_sl_px     := mainEng.sl
+    bx_tp_px     := mainEng.tp
+    bx_open      := true
+    entry_evt_now := 1
+
+bool  showBoxRow = bx_open or mExited
+int   bx_bars    = bx_open and not na(bx_entry_bar) ? (bar_index - bx_entry_bar) : exit_bars_now
+float bx_mins    = bx_open and not na(bx_entry_ms)  ? ((time - bx_entry_ms) / 60000.0) : exit_mins_now
+float bx_top     = showBoxRow ? math.max(bx_entry_px, bx_sl_px, bx_tp_px) : na
+float bx_bot     = showBoxRow ? math.min(bx_entry_px, bx_sl_px, bx_tp_px) : na
+
+plot(showBoxRow ? bx_id        : na, "Box ID",           display=display.data_window)
+plot(showBoxRow ? bx_side      : na, "Box Side",         display=display.data_window)
+plot(showBoxRow ? bx_setup     : na, "Box Setup",        display=display.data_window)
+plot(showBoxRow ? bx_sess      : na, "Box Session",      display=display.data_window)
+plot(showBoxRow ? bx_entry_px  : na, "Box Entry",        display=display.data_window)
+plot(showBoxRow ? bx_sl_px     : na, "Box SL",           display=display.data_window)
+plot(showBoxRow ? bx_tp_px     : na, "Box TP",           display=display.data_window)
+plot(showBoxRow ? bx_top       : na, "Box Top",          display=display.data_window)
+plot(showBoxRow ? bx_bot       : na, "Box Bottom",       display=display.data_window)
+plot(showBoxRow ? bx_bars      : na, "Box Dur Bars",     display=display.data_window)
+plot(showBoxRow ? bx_mins      : na, "Box Dur Mins",     display=display.data_window)
+plot(entry_evt_now,                   "Box Entry Event",  display=display.data_window)
+plot(exit_evt_now,                    "Box Exit Event",   display=display.data_window)
+plot(exit_id_now,                     "Exit Box ID",      display=display.data_window)
+plot(exit_bars_now,                   "Exit Dur Bars",    display=display.data_window)
+plot(exit_mins_now,                   "Exit Dur Mins",    display=display.data_window)
+plot(mExited ? mPx : na,              "Box Exit Price",   display=display.data_window)
+plot(mExited ? mPts : na,             "Box Exit Points",  display=display.data_window)
